@@ -310,6 +310,10 @@ fun AmberMirrorApp(
                 onConnectPeer = { peer ->
                     AmberSoundFx.playConnect()
                     service?.connectAsViewer(peer)
+                },
+                onConnectUsb = {
+                    AmberSoundFx.playConnect()
+                    service?.connectAsViewerToIp("127.0.0.1", "USB Přímé")
                 }
             )
         }
@@ -331,7 +335,8 @@ private fun DashboardScreen(
     onRefreshDiscovery: () -> Unit,
     onStartHost: () -> Unit,
     onStopHost: () -> Unit,
-    onConnectPeer: (DiscoveredPeer) -> Unit
+    onConnectPeer: (DiscoveredPeer) -> Unit,
+    onConnectUsb: () -> Unit
 ) {
     val items = remember(peers) {
         listOf(CarouselItem.BroadcastLocal) + peers.map { CarouselItem.RemotePeer(it) }
@@ -573,6 +578,26 @@ private fun DashboardScreen(
                     )
                 }
             }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Direct USB (127.0.0.1) 1-tap connect pill
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(AmberColors.EmeraldNeon.copy(alpha = 0.14f))
+                .border(1.2.dp, AmberColors.EmeraldNeon.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onConnectUsb)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "⚡ PŘIPOJIT PŘES USB (127.0.0.1 • 0 LAG)",
+                color = AmberColors.EmeraldNeon,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))

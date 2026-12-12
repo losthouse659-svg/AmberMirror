@@ -134,6 +134,8 @@ class MirrorService : Service() {
     private val clientSessions = CopyOnWriteArrayList<ClientSession>()
     @Volatile
     private var pendingP2pViewLabel: String? = null
+    @Volatile
+    private var lastKeyFrameRequestMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -668,11 +670,15 @@ class MirrorService : Service() {
         val frame = QueuedFrame(type, w, h, ptsUs, data)
         for (session in clientSessions) {
             if (!session.queue.offer(frame)) {
-                // Queue full: drop stale delta frames and immediately request clean keyframe
+                // Queue full: drop stale delta frames, rate-limit keyframe requests to avoid storm
                 if (type != MirrorProtocol.PACKET_VIDEO_CONFIG) {
                     session.queue.removeIf { it.type == MirrorProtocol.PACKET_VIDEO_DELTA }
                     session.queue.offer(frame)
-                    encoder?.requestKeyFrame()
+                    val now = System.currentTimeMillis()
+                    if (now - lastKeyFrameRequestMs > 1500L) {
+                        lastKeyFrameRequestMs = now
+                        encoder?.requestKeyFrame()
+                    }
                 }
             }
         }
