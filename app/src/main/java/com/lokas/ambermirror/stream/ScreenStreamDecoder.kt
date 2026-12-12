@@ -61,7 +61,7 @@ class ScreenStreamDecoder(
 
             val dec = codec ?: return
             try {
-                val inIdx = dec.dequeueInputBuffer(50_000)
+                val inIdx = dec.dequeueInputBuffer(10_000)
                 if (inIdx >= 0) {
                     val inBuf = dec.getInputBuffer(inIdx)
                     inBuf?.clear()
@@ -74,11 +74,19 @@ class ScreenStreamDecoder(
                     dec.queueInputBuffer(inIdx, 0, payload.size, ptsUs, flags)
                 }
 
+                // Drain all decoded frames and render ONLY the latest one to eliminate queue lag
                 val info = MediaCodec.BufferInfo()
+                var latestIdx = -1
                 var outIdx = dec.dequeueOutputBuffer(info, 0)
                 while (outIdx >= 0) {
-                    dec.releaseOutputBuffer(outIdx, true)
+                    if (latestIdx >= 0) {
+                        dec.releaseOutputBuffer(latestIdx, false)
+                    }
+                    latestIdx = outIdx
                     outIdx = dec.dequeueOutputBuffer(info, 0)
+                }
+                if (latestIdx >= 0) {
+                    dec.releaseOutputBuffer(latestIdx, true)
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Decode frame error", t)

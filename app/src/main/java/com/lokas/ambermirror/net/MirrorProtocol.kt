@@ -7,6 +7,7 @@ object MirrorProtocol {
     val BLE_CHAR_INFO_UUID: UUID = UUID.fromString("0000AE02-0000-1000-8000-00805F9B34FB")
 
     const val STREAM_PORT = 48720
+    const val CONTROL_PORT = 48721
     const val MAGIC_0: Byte = 0x41 // 'A'
     const val MAGIC_1: Byte = 0x4D // 'M'
 
@@ -16,6 +17,7 @@ object MirrorProtocol {
     const val PACKET_HEARTBEAT: Byte = 3
     const val PACKET_SWAP_REQUEST: Byte = 4
     const val PACKET_AUDIO_PCM: Byte = 5
+    const val PACKET_TOUCH_EVENT: Byte = 6
 
     const val AUDIO_SAMPLE_RATE = 48_000
 }
@@ -27,9 +29,9 @@ enum class StreamPreset(
     val targetFps: Int,
     val bitrateMbps: Int
 ) {
-    ULTRA_120("1080p • 120 FPS (40M)", "1080p 120Hz", 1920, 120, 40),
-    PERFORMANCE_120("720p • 120 FPS (28M)", "720p 120Hz", 1280, 120, 28),
-    CRISP_60("1440p • 60 FPS (45M)", "1440p 60Hz", 2560, 60, 45)
+    ULTRA_120("1080p • 120 FPS (16M)", "1080p 120Hz", 1920, 120, 16),
+    PERFORMANCE_120("720p • 120 FPS (10M)", "720p 120Hz", 1280, 120, 10),
+    CRISP_60("1440p • 60 FPS (20M)", "1440p 60Hz", 2560, 60, 20)
 }
 
 data class DiscoveredPeer(

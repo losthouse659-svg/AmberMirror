@@ -13,7 +13,9 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.Settings
 import android.util.DisplayMetrics
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -84,6 +86,7 @@ import com.lokas.ambermirror.net.StreamPreset
 import com.lokas.ambermirror.net.StreamStats
 import com.lokas.ambermirror.service.MirrorRole
 import com.lokas.ambermirror.service.MirrorService
+import com.lokas.ambermirror.service.MirrorTouchService
 import com.lokas.ambermirror.ui.AmberCircleNavButton
 import com.lokas.ambermirror.ui.AmberColors
 import com.lokas.ambermirror.ui.AmberNeonCard
@@ -260,6 +263,7 @@ fun AmberMirrorApp(
                 statusMsg = statusMsg,
                 isAudioMuted = isAudioMuted,
                 onToggleMute = { service?.toggleAudioMute() },
+                onTouch = { action, nx, ny -> service?.sendTouchEvent(action, nx, ny) },
                 onSurfaceReady = { service?.attachViewerSurface(it) },
                 onSwapToHost = {
                     AmberSoundFx.playConnect()
@@ -429,6 +433,19 @@ private fun DashboardScreen(
                 statusMsg.uppercase()
             },
             color = if (role == MirrorRole.HOSTING) AmberColors.EmeraldNeon else AmberColors.AmberNeon
+        )
+
+        val touchEnabled = MirrorTouchService.instance != null
+        val ctx = LocalContext.current
+        Spacer(modifier = Modifier.height(6.dp))
+        AmberStatusPill(
+            text = if (touchEnabled) "DOTYKOVÉ OVLÁDÁNÍ AKTIVNÍ" else "POVOLIT DOTYKOVÉ OVLÁDÁNÍ ↗",
+            color = if (touchEnabled) AmberColors.EmeraldNeon else AmberColors.AmberOrange,
+            modifier = if (!touchEnabled) {
+                Modifier.clickable {
+                    ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            } else Modifier
         )
 
         Spacer(modifier = Modifier.weight(0.5f))
@@ -793,6 +810,7 @@ private fun ViewerScreen(
     statusMsg: String,
     isAudioMuted: Boolean,
     onToggleMute: () -> Unit,
+    onTouch: (action: Int, normX: Float, normY: Float) -> Unit,
     onSurfaceReady: (android.view.Surface?) -> Unit,
     onSwapToHost: () -> Unit,
     onStop: () -> Unit
@@ -802,10 +820,7 @@ private fun ViewerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { showHud = !showHud })
-            },
+            .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
         AndroidView(
@@ -829,12 +844,45 @@ private fun ViewerScreen(
                             onSurfaceReady(null)
                         }
                     })
+                    setOnTouchListener { v, event ->
+                        val w = v.width.coerceAtLeast(1).toFloat()
+                        val h = v.height.coerceAtLeast(1).toFloat()
+                        val nx = (event.x / w).coerceIn(0f, 1f)
+                        val ny = (event.y / h).coerceIn(0f, 1f)
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> onTouch(MirrorTouchService.ACTION_DOWN, nx, ny)
+                            MotionEvent.ACTION_MOVE -> onTouch(MirrorTouchService.ACTION_MOVE, nx, ny)
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                                onTouch(MirrorTouchService.ACTION_UP, nx, ny)
+                        }
+                        true
+                    }
                 }
             },
             modifier = Modifier
                 .fillMaxSize()
                 .aspectRatio(aspectRatio.coerceIn(0.4f, 2.5f), matchHeightConstraintsFirst = false)
         )
+
+        // Small HUD toggle handle at top-left so video area stays 100% touchable
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .systemBarsPadding()
+                .padding(12.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0x990A0B0F))
+                .border(1.dp, AmberColors.AmberNeon.copy(alpha = 0.5f), RoundedCornerShape(50))
+                .clickable { showHud = !showHud }
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = if (showHud) "Skrýt HUD" else "HUD",
+                color = AmberColors.AmberNeon,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
 
         AnimatedVisibility(
             visible = showHud,

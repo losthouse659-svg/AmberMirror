@@ -110,15 +110,25 @@ class MirrorService : Service() {
     private class ClientSession(
         val socket: Socket,
         val out: DataOutputStream,
-        val queue: ArrayBlockingQueue<QueuedFrame> = ArrayBlockingQueue(90)
+        val queue: ArrayBlockingQueue<QueuedFrame> = ArrayBlockingQueue(6)
     ) {
         @Volatile
         var alive: Boolean = true
     }
 
+    private data class TouchPacket(
+        val action: Int,
+        val normX: Float,
+        val normY: Float
+    )
+
     private var serverSocket: ServerSocket? = null
+    private var controlServerSocket: ServerSocket? = null
     private var serverAcceptJob: Job? = null
+    private var controlAcceptJob: Job? = null
     private var viewerJob: Job? = null
+    private var touchSenderJob: Job? = null
+    private val touchQueue = ArrayBlockingQueue<TouchPacket>(64)
     private val clientSessions = CopyOnWriteArrayList<ClientSession>()
     @Volatile
     private var pendingP2pViewLabel: String? = null
@@ -285,6 +295,7 @@ class MirrorService : Service() {
         _role.value = MirrorRole.VIEWING
         _connectedPeerIp.value = hostIp
         _statusMessage.value = "Připojování k $label ($hostIp)..."
+        startTouchSender(hostIp)
 
         viewerJob = serviceScope.launch {
             var socket: Socket? = null
@@ -378,6 +389,40 @@ class MirrorService : Service() {
         }
     }
 
+    fun sendTouchEvent(action: Int, normX: Float, normY: Float) {
+        if (_role.value != MirrorRole.VIEWING) return
+        touchQueue.offer(TouchPacket(action, normX, normY))
+    }
+
+    private fun startTouchSender(hostIp: String) {
+        touchSenderJob?.cancel()
+        touchQueue.clear()
+        touchSenderJob = serviceScope.launch {
+            var ctrlSocket: Socket? = null
+            try {
+                ctrlSocket = Socket()
+                ctrlSocket.tcpNoDelay = true
+                ctrlSocket.trafficClass = 0x10
+                ctrlSocket.connect(InetSocketAddress(hostIp, MirrorProtocol.CONTROL_PORT), 4000)
+                val out = DataOutputStream(BufferedOutputStream(ctrlSocket.getOutputStream(), 1024))
+                while (isActive && _role.value == MirrorRole.VIEWING) {
+                    val tp = touchQueue.take()
+                    out.writeByte(MirrorProtocol.PACKET_TOUCH_EVENT.toInt())
+                    out.writeByte(tp.action)
+                    out.writeFloat(tp.normX)
+                    out.writeFloat(tp.normY)
+                    out.flush()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    ctrlSocket?.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
     fun toggleAudioMute() {
         val next = !_isAudioMuted.value
         _isAudioMuted.value = next
@@ -399,14 +444,63 @@ class MirrorService : Service() {
         viewerJob?.cancel()
         viewerJob = null
 
+        touchSenderJob?.cancel()
+        touchSenderJob = null
+        touchQueue.clear()
+
+        controlAcceptJob?.cancel()
+        controlAcceptJob = serviceScope.launch {
+            try {
+                val cSrv = ServerSocket()
+                cSrv.reuseAddress = true
+                cSrv.bind(InetSocketAddress(MirrorProtocol.CONTROL_PORT))
+                controlServerSocket = cSrv
+
+                while (isActive && _role.value == MirrorRole.HOSTING) {
+                    val client = cSrv.accept()
+                    client.tcpNoDelay = true
+                    launch {
+                        try {
+                            val inp = DataInputStream(BufferedInputStream(client.getInputStream(), 1024))
+                            while (isActive && _role.value == MirrorRole.HOSTING) {
+                                val type = inp.readByte()
+                                if (type == MirrorProtocol.PACKET_TOUCH_EVENT) {
+                                    val action = inp.readByte().toInt()
+                                    val nx = inp.readFloat()
+                                    val ny = inp.readFloat()
+                                    MirrorTouchService.instance?.injectTouch(action, nx, ny)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            try {
+                                client.close()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
         serverAcceptJob?.cancel()
         serverAcceptJob = null
+
+        controlAcceptJob?.cancel()
+        controlAcceptJob = null
 
         try {
             serverSocket?.close()
         } catch (_: Throwable) {
         }
         serverSocket = null
+
+        try {
+            controlServerSocket?.close()
+        } catch (_: Throwable) {
+        }
+        controlServerSocket = null
 
         clientSessions.forEach {
             it.alive = false
@@ -441,6 +535,42 @@ class MirrorService : Service() {
     }
 
     private fun startTcpServer() {
+        controlAcceptJob?.cancel()
+        controlAcceptJob = serviceScope.launch {
+            try {
+                val cSrv = ServerSocket()
+                cSrv.reuseAddress = true
+                cSrv.bind(InetSocketAddress(MirrorProtocol.CONTROL_PORT))
+                controlServerSocket = cSrv
+
+                while (isActive && _role.value == MirrorRole.HOSTING) {
+                    val client = cSrv.accept()
+                    client.tcpNoDelay = true
+                    launch {
+                        try {
+                            val inp = DataInputStream(BufferedInputStream(client.getInputStream(), 1024))
+                            while (isActive && _role.value == MirrorRole.HOSTING) {
+                                val type = inp.readByte()
+                                if (type == MirrorProtocol.PACKET_TOUCH_EVENT) {
+                                    val action = inp.readByte().toInt()
+                                    val nx = inp.readFloat()
+                                    val ny = inp.readFloat()
+                                    MirrorTouchService.instance?.injectTouch(action, nx, ny)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            try {
+                                client.close()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
         serverAcceptJob?.cancel()
         serverAcceptJob = serviceScope.launch {
             try {

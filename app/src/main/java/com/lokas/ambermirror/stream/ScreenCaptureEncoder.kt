@@ -123,7 +123,7 @@ class ScreenCaptureEncoder(
             setInteger(MediaFormat.KEY_BIT_RATE, preset.bitrateMbps * 1_000_000)
             setInteger(
                 MediaFormat.KEY_BITRATE_MODE,
-                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
             )
             setInteger(MediaFormat.KEY_FRAME_RATE, preset.targetFps)
             setInteger(MediaFormat.KEY_CAPTURE_RATE, preset.targetFps)
