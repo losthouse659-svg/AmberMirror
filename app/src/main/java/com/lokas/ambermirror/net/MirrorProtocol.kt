@@ -15,6 +15,9 @@ object MirrorProtocol {
     const val PACKET_VIDEO_DELTA: Byte = 2
     const val PACKET_HEARTBEAT: Byte = 3
     const val PACKET_SWAP_REQUEST: Byte = 4
+    const val PACKET_AUDIO_PCM: Byte = 5
+
+    const val AUDIO_SAMPLE_RATE = 48_000
 }
 
 enum class StreamPreset(

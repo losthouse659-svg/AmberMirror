@@ -172,7 +172,8 @@ class MainActivity : ComponentActivity() {
         fun requiredPermissions(): Array<String> {
             val list = mutableListOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.RECORD_AUDIO
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 list += Manifest.permission.BLUETOOTH_SCAN
@@ -244,6 +245,8 @@ fun AmberMirrorApp(
         ?: remember { mutableStateOf(false) })
     val remoteAspect by (service?.remoteAspectRatio?.collectAsState()
         ?: remember { mutableStateOf(16f / 9f) })
+    val isAudioMuted by (service?.isAudioMuted?.collectAsState()
+        ?: remember { mutableStateOf(false) })
 
     Box(
         modifier = Modifier
@@ -255,6 +258,8 @@ fun AmberMirrorApp(
                 aspectRatio = remoteAspect,
                 stats = stats,
                 statusMsg = statusMsg,
+                isAudioMuted = isAudioMuted,
+                onToggleMute = { service?.toggleAudioMute() },
                 onSurfaceReady = { service?.attachViewerSurface(it) },
                 onSwapToHost = {
                     AmberSoundFx.playConnect()
@@ -786,6 +791,8 @@ private fun ViewerScreen(
     aspectRatio: Float,
     stats: StreamStats,
     statusMsg: String,
+    isAudioMuted: Boolean,
+    onToggleMute: () -> Unit,
     onSurfaceReady: (android.view.Surface?) -> Unit,
     onSwapToHost: () -> Unit,
     onStop: () -> Unit
@@ -857,6 +864,21 @@ private fun ViewerScreen(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .clickable(onClick = onToggleMute)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isAudioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = "Zvuk",
+                        tint = if (isAudioMuted) AmberColors.TextMuted else AmberColors.AmberNeon,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
 
                 Box(
                     modifier = Modifier

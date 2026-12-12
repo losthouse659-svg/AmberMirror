@@ -22,6 +22,8 @@ import com.lokas.ambermirror.net.MirrorProtocol
 import com.lokas.ambermirror.net.StreamPreset
 import com.lokas.ambermirror.net.StreamStats
 import com.lokas.ambermirror.net.WifiDirectManager
+import com.lokas.ambermirror.stream.AudioStreamCapture
+import com.lokas.ambermirror.stream.AudioStreamPlayer
 import com.lokas.ambermirror.stream.ScreenCaptureEncoder
 import com.lokas.ambermirror.stream.ScreenStreamDecoder
 import kotlinx.coroutines.CoroutineScope
@@ -87,9 +89,14 @@ class MirrorService : Service() {
     private val _connectedPeerIp = MutableStateFlow<String?>(null)
     val connectedPeerIp: StateFlow<String?> = _connectedPeerIp.asStateFlow()
 
+    private val _isAudioMuted = MutableStateFlow(false)
+    val isAudioMuted: StateFlow<Boolean> = _isAudioMuted.asStateFlow()
+
     private var mediaProjection: MediaProjection? = null
     private var encoder: ScreenCaptureEncoder? = null
+    private var audioCapture: AudioStreamCapture? = null
     private var decoder: ScreenStreamDecoder? = null
+    private var audioPlayer: AudioStreamPlayer? = null
     private var viewerSurface: Surface? = null
 
     private data class QueuedFrame(
@@ -209,6 +216,13 @@ class MirrorService : Service() {
         )
         encoder = enc
         enc.start()
+
+        val audCap = AudioStreamCapture(projection) { ptsUs, pcm ->
+            broadcastPacket(MirrorProtocol.PACKET_AUDIO_PCM, 0, 0, ptsUs, pcm)
+        }
+        audioCapture = audCap
+        audCap.start()
+
         startTcpServer()
     }
 
@@ -304,19 +318,28 @@ class MirrorService : Service() {
                     val payload = ByteArray(len)
                     input.readFully(payload)
 
-                    if (w > 0 && h > 0) {
-                        _remoteAspectRatio.value = w.toFloat() / h.toFloat()
-                    }
-
-                    val surf = viewerSurface
-                    if (surf != null && surf.isValid) {
-                        val dec = decoder ?: ScreenStreamDecoder(surf).also { decoder = it }
-                        dec.feedPacket(type, w, h, ptsUs, payload)
-                    }
-
-                    if (type != MirrorProtocol.PACKET_VIDEO_CONFIG) {
-                        frames++
+                    if (type == MirrorProtocol.PACKET_AUDIO_PCM) {
+                        val player = audioPlayer ?: AudioStreamPlayer().also {
+                            it.setMuted(_isAudioMuted.value)
+                            audioPlayer = it
+                        }
+                        player.feedPcm(payload)
                         bytesAccum += len
+                    } else {
+                        if (w > 0 && h > 0) {
+                            _remoteAspectRatio.value = w.toFloat() / h.toFloat()
+                        }
+
+                        val surf = viewerSurface
+                        if (surf != null && surf.isValid) {
+                            val dec = decoder ?: ScreenStreamDecoder(surf).also { decoder = it }
+                            dec.feedPacket(type, w, h, ptsUs, payload)
+                        }
+
+                        if (type != MirrorProtocol.PACKET_VIDEO_CONFIG) {
+                            frames++
+                            bytesAccum += len
+                        }
                     }
 
                     val now = System.currentTimeMillis()
@@ -349,6 +372,12 @@ class MirrorService : Service() {
                 }
             }
         }
+    }
+
+    fun toggleAudioMute() {
+        val next = !_isAudioMuted.value
+        _isAudioMuted.value = next
+        audioPlayer?.setMuted(next)
     }
 
     fun attachViewerSurface(surface: Surface?) {
@@ -387,8 +416,14 @@ class MirrorService : Service() {
         encoder?.stop()
         encoder = null
 
+        audioCapture?.stop()
+        audioCapture = null
+
         decoder?.release()
         decoder = null
+
+        audioPlayer?.release()
+        audioPlayer = null
 
         try {
             mediaProjection?.stop()
