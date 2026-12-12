@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -98,6 +99,7 @@ class MirrorService : Service() {
     private var decoder: ScreenStreamDecoder? = null
     private var audioPlayer: AudioStreamPlayer? = null
     private var viewerSurface: Surface? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private data class QueuedFrame(
         val type: Byte,
@@ -202,6 +204,8 @@ class MirrorService : Service() {
 
         _role.value = MirrorRole.HOSTING
         bleDiscovery.isHostingLocal = true
+        acquireLowLatencyWifiLock()
+        bleDiscovery.pauseForStream()
         wifiDirect.createGroup()
         _statusMessage.value = "Vysílání aktivní (${preset.shortLabel}) • čekám na připojení"
 
@@ -295,6 +299,8 @@ class MirrorService : Service() {
         _role.value = MirrorRole.VIEWING
         _connectedPeerIp.value = hostIp
         _statusMessage.value = "Připojování k $label ($hostIp)..."
+        acquireLowLatencyWifiLock()
+        bleDiscovery.pauseForStream()
         startTouchSender(hostIp)
 
         viewerJob = serviceScope.launch {
@@ -531,7 +537,39 @@ class MirrorService : Service() {
 
         _stats.value = StreamStats()
         _statusMessage.value = "Připraveno • Bluetooth & P2P aktivní"
+        releaseWifiLock()
+        bleDiscovery.resumeAfterStream()
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun acquireLowLatencyWifiLock() {
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "AmberMirror:LowLatency")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releaseWifiLock() {
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun startTcpServer() {

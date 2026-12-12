@@ -215,6 +215,15 @@ class BleDiscoveryManager(
         }
     }
 
+    fun pauseForStream() {
+        stopBleOperationsOnly()
+        udpTxJob?.cancel()
+    }
+
+    fun resumeAfterStream() {
+        start()
+    }
+
     fun stop() {
         cleanupJob?.cancel()
         udpTxJob?.cancel()

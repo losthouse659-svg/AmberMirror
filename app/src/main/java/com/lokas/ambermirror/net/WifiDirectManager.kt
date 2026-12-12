@@ -116,7 +116,7 @@ class WifiDirectManager(private val context: Context) {
 
     fun createGroup() {
         val ch = channel ?: return
-        manager?.createGroup(ch, object : WifiP2pManager.ActionListener {
+        val listener = object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 Log.d(TAG, "createGroup success")
                 _p2pStatus.value = "Wi-Fi Direct Group aktivní"
@@ -129,7 +129,18 @@ class WifiDirectManager(private val context: Context) {
                 requestConnectionInfo()
                 requestGroupInfo()
             }
-        })
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val cfg = WifiP2pConfig.Builder()
+                    .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                    .build()
+                manager?.createGroup(ch, cfg, listener)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        manager?.createGroup(ch, listener)
     }
 
     fun connectWithCredentials(ssid: String, passphrase: String) {
