@@ -24,6 +24,17 @@ class MirrorTouchService : AccessibilityService() {
     private var lastX = 0f
     private var lastY = 0f
 
+    @Volatile
+    private var gestureInFlight = false
+    @Volatile
+    private var hasPendingMove = false
+    @Volatile
+    private var pendingX = 0f
+    @Volatile
+    private var pendingY = 0f
+    @Volatile
+    private var pendingUp = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -38,7 +49,10 @@ class MirrorTouchService : AccessibilityService() {
         super.onDestroy()
     }
 
+    @Synchronized
     fun injectTouch(action: Int, normX: Float, normY: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+
         val dm = DisplayMetrics()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         @Suppress("DEPRECATION")
@@ -47,67 +61,104 @@ class MirrorTouchService : AccessibilityService() {
         val px = (normX.coerceIn(0f, 1f) * dm.widthPixels)
         val py = (normY.coerceIn(0f, 1f) * dm.heightPixels)
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        when (action) {
+            ACTION_DOWN -> {
+                pendingUp = false
+                hasPendingMove = false
+                lastX = px
+                lastY = py
+                val path = Path().apply { moveTo(px, py) }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 16L, true)
+                activeStroke = stroke
+                dispatchSegment(stroke)
+            }
 
-        try {
-            when (action) {
-                ACTION_DOWN -> {
-                    lastX = px
-                    lastY = py
-                    val path = Path().apply { moveTo(px, py) }
-                    val stroke = GestureDescription.StrokeDescription(path, 0L, 40L, true)
-                    activeStroke = stroke
-                    dispatchGesture(
-                        GestureDescription.Builder().addStroke(stroke).build(),
-                        null,
-                        null
-                    )
-                }
-
-                ACTION_MOVE -> {
-                    val prev = activeStroke ?: return
-                    val path = Path().apply {
-                        moveTo(lastX, lastY)
-                        lineTo(px, py)
-                    }
-                    lastX = px
-                    lastY = py
-                    val nextStroke = prev.continueStroke(path, 0L, 24L, true)
-                    activeStroke = nextStroke
-                    dispatchGesture(
-                        GestureDescription.Builder().addStroke(nextStroke).build(),
-                        null,
-                        null
-                    )
-                }
-
-                ACTION_UP -> {
-                    val prev = activeStroke
-                    activeStroke = null
-                    if (prev != null) {
-                        val path = Path().apply {
-                            moveTo(lastX, lastY)
-                            lineTo(px, py)
-                        }
-                        val endStroke = prev.continueStroke(path, 0L, 16L, false)
-                        dispatchGesture(
-                            GestureDescription.Builder().addStroke(endStroke).build(),
-                            null,
-                            null
-                        )
-                    } else {
-                        val path = Path().apply { moveTo(px, py) }
-                        val tap = GestureDescription.StrokeDescription(path, 0L, 30L, false)
-                        dispatchGesture(
-                            GestureDescription.Builder().addStroke(tap).build(),
-                            null,
-                            null
-                        )
-                    }
+            ACTION_MOVE -> {
+                if (activeStroke == null) return
+                if (gestureInFlight) {
+                    pendingX = px
+                    pendingY = py
+                    hasPendingMove = true
+                } else {
+                    dispatchMoveTo(px, py, end = false)
                 }
             }
+
+            ACTION_UP -> {
+                if (gestureInFlight && activeStroke != null) {
+                    pendingX = px
+                    pendingY = py
+                    pendingUp = true
+                } else {
+                    dispatchMoveTo(px, py, end = true)
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun dispatchMoveTo(px: Float, py: Float, end: Boolean) {
+        val prev = activeStroke
+        if (prev == null) {
+            if (end) {
+                val path = Path().apply { moveTo(px, py) }
+                val tap = GestureDescription.StrokeDescription(path, 0L, 20L, false)
+                dispatchSegment(tap)
+            }
+            return
+        }
+        val path = Path().apply {
+            moveTo(lastX, lastY)
+            lineTo(px, py)
+        }
+        lastX = px
+        lastY = py
+        val next = prev.continueStroke(path, 0L, 12L, !end)
+        activeStroke = if (end) null else next
+        dispatchSegment(next)
+    }
+
+    private fun dispatchSegment(stroke: GestureDescription.StrokeDescription) {
+        gestureInFlight = true
+        try {
+            val ok = dispatchGesture(
+                GestureDescription.Builder().addStroke(stroke).build(),
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        onSegmentDone()
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        synchronized(this@MirrorTouchService) {
+                            gestureInFlight = false
+                            activeStroke = null
+                            hasPendingMove = false
+                            pendingUp = false
+                        }
+                    }
+                },
+                null
+            )
+            if (!ok) {
+                gestureInFlight = false
+                activeStroke = null
+            }
         } catch (_: Throwable) {
+            gestureInFlight = false
             activeStroke = null
+        }
+    }
+
+    @Synchronized
+    private fun onSegmentDone() {
+        gestureInFlight = false
+        if (pendingUp) {
+            pendingUp = false
+            hasPendingMove = false
+            dispatchMoveTo(pendingX, pendingY, end = true)
+        } else if (hasPendingMove && activeStroke != null) {
+            hasPendingMove = false
+            dispatchMoveTo(pendingX, pendingY, end = false)
         }
     }
 }

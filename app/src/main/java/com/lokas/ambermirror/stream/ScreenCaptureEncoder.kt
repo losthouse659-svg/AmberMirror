@@ -133,7 +133,7 @@ class ScreenCaptureEncoder(
             setInteger(MediaFormat.KEY_PRIORITY, 0)
             setLong(
                 MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,
-                1_000_000L / preset.targetFps.coerceAtLeast(30)
+                100_000L
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
