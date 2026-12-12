@@ -21,6 +21,7 @@ class ScreenStreamDecoder(
     private var configuredWidth = 0
     private var configuredHeight = 0
     private val released = AtomicBoolean(false)
+    private val codecLock = Any()
 
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -44,43 +45,44 @@ class ScreenStreamDecoder(
     }
 
     fun feedPacket(type: Byte, width: Int, height: Int, ptsUs: Long, payload: ByteArray) {
-        if (released.get()) return
+        synchronized(codecLock) {
+            if (released.get()) return
 
-        if (type == MirrorProtocol.PACKET_VIDEO_CONFIG ||
-            codec == null ||
-            width != configuredWidth ||
-            height != configuredHeight
-        ) {
-            if (width > 0 && height > 0 && (codec == null || width != configuredWidth || height != configuredHeight)) {
-                reconfigure(width, height, if (type == MirrorProtocol.PACKET_VIDEO_CONFIG) payload else null)
-                if (type == MirrorProtocol.PACKET_VIDEO_CONFIG) return
-            }
-        }
-
-        val dec = codec ?: return
-        try {
-            // Never drop P-frames: wait up to 50ms for an input buffer!
-            val inIdx = dec.dequeueInputBuffer(50_000)
-            if (inIdx >= 0) {
-                val inBuf = dec.getInputBuffer(inIdx)
-                inBuf?.clear()
-                inBuf?.put(payload)
-                val flags = when (type) {
-                    MirrorProtocol.PACKET_VIDEO_CONFIG -> MediaCodec.BUFFER_FLAG_CODEC_CONFIG
-                    MirrorProtocol.PACKET_VIDEO_KEYFRAME -> MediaCodec.BUFFER_FLAG_KEY_FRAME
-                    else -> 0
+            if (type == MirrorProtocol.PACKET_VIDEO_CONFIG ||
+                codec == null ||
+                width != configuredWidth ||
+                height != configuredHeight
+            ) {
+                if (width > 0 && height > 0 && (codec == null || width != configuredWidth || height != configuredHeight)) {
+                    reconfigure(width, height, if (type == MirrorProtocol.PACKET_VIDEO_CONFIG) payload else null)
+                    if (type == MirrorProtocol.PACKET_VIDEO_CONFIG) return
                 }
-                dec.queueInputBuffer(inIdx, 0, payload.size, ptsUs, flags)
             }
 
-            val info = MediaCodec.BufferInfo()
-            var outIdx = dec.dequeueOutputBuffer(info, 0)
-            while (outIdx >= 0) {
-                dec.releaseOutputBuffer(outIdx, true)
-                outIdx = dec.dequeueOutputBuffer(info, 0)
+            val dec = codec ?: return
+            try {
+                val inIdx = dec.dequeueInputBuffer(50_000)
+                if (inIdx >= 0) {
+                    val inBuf = dec.getInputBuffer(inIdx)
+                    inBuf?.clear()
+                    inBuf?.put(payload)
+                    val flags = when (type) {
+                        MirrorProtocol.PACKET_VIDEO_CONFIG -> MediaCodec.BUFFER_FLAG_CODEC_CONFIG
+                        MirrorProtocol.PACKET_VIDEO_KEYFRAME -> MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        else -> 0
+                    }
+                    dec.queueInputBuffer(inIdx, 0, payload.size, ptsUs, flags)
+                }
+
+                val info = MediaCodec.BufferInfo()
+                var outIdx = dec.dequeueOutputBuffer(info, 0)
+                while (outIdx >= 0) {
+                    dec.releaseOutputBuffer(outIdx, true)
+                    outIdx = dec.dequeueOutputBuffer(info, 0)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Decode frame error", t)
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Decode frame error", t)
         }
     }
 
@@ -124,8 +126,10 @@ class ScreenStreamDecoder(
     }
 
     fun release() {
-        if (released.compareAndSet(false, true)) {
-            releaseCodecOnly()
+        synchronized(codecLock) {
+            if (released.compareAndSet(false, true)) {
+                releaseCodecOnly()
+            }
         }
     }
 }

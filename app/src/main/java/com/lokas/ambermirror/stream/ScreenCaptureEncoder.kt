@@ -131,14 +131,6 @@ class ScreenCaptureEncoder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
-            setInteger(
-                MediaFormat.KEY_PROFILE,
-                MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
-            )
-            setInteger(
-                MediaFormat.KEY_LEVEL,
-                MediaCodecInfo.CodecProfileLevel.AVCLevel42
-            )
             setLong(
                 MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,
                 1_000_000L / preset.targetFps.coerceAtLeast(30)
@@ -163,6 +155,10 @@ class ScreenCaptureEncoder(
                 setInteger(MediaFormat.KEY_OPERATING_RATE, preset.targetFps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
             }
             encoder.configure(fallback, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         }

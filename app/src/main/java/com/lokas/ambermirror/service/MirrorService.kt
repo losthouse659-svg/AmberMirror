@@ -299,6 +299,8 @@ class MirrorService : Service() {
                 val input = DataInputStream(BufferedInputStream(socket.getInputStream(), 256 * 1024))
                 var frames = 0
                 var bytesAccum = 0L
+                var lastVideoW = 0
+                var lastVideoH = 0
                 var lastStatsTime = System.currentTimeMillis()
 
                 while (isActive && _role.value == MirrorRole.VIEWING) {
@@ -327,6 +329,8 @@ class MirrorService : Service() {
                         bytesAccum += len
                     } else {
                         if (w > 0 && h > 0) {
+                            lastVideoW = w
+                            lastVideoH = h
                             _remoteAspectRatio.value = w.toFloat() / h.toFloat()
                         }
 
@@ -350,8 +354,8 @@ class MirrorService : Service() {
                         _stats.value = StreamStats(
                             fps = fps,
                             bitrateMbps = mbps,
-                            width = w,
-                            height = h,
+                            width = lastVideoW,
+                            height = lastVideoH,
                             transport = if (hostIp.startsWith("192.168.49.")) "Wi-Fi P2P" else "Direct TCP"
                         )
                         frames = 0
