@@ -278,6 +278,8 @@ fun AmberMirrorApp(
         } else {
             AmberParticleField()
 
+            val usbIp = remember(peers, statusMsg) { service?.bleDiscovery?.getUsbIpv4Address() }
+
             DashboardScreen(
                 deviceName = Build.MODEL ?: "Android",
                 role = role,
@@ -285,6 +287,7 @@ fun AmberMirrorApp(
                 statusMsg = statusMsg,
                 peers = peers,
                 isBtReady = isBtReady,
+                usbIp = usbIp,
                 selectedPreset = selectedPreset,
                 sfxEnabled = sfxEnabled,
                 onSelectPreset = {
@@ -328,6 +331,7 @@ private fun DashboardScreen(
     statusMsg: String,
     peers: List<DiscoveredPeer>,
     isBtReady: Boolean,
+    usbIp: String?,
     selectedPreset: StreamPreset,
     sfxEnabled: Boolean,
     onSelectPreset: (StreamPreset) -> Unit,
@@ -582,21 +586,45 @@ private fun DashboardScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Direct USB (127.0.0.1) 1-tap connect pill
+        // USB-C direct cable (Tethering) status / 1-tap settings opener
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(AmberColors.EmeraldNeon.copy(alpha = 0.14f))
-                .border(1.2.dp, AmberColors.EmeraldNeon.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                .clickable(onClick = onConnectUsb)
+                .background(
+                    if (usbIp != null) AmberColors.EmeraldNeon.copy(alpha = 0.16f)
+                    else AmberColors.GlassCard
+                )
+                .border(
+                    1.2.dp,
+                    if (usbIp != null) AmberColors.EmeraldNeon else AmberColors.AmberOrange.copy(alpha = 0.65f),
+                    RoundedCornerShape(14.dp)
+                )
+                .clickable {
+                    if (usbIp == null) {
+                        try {
+                            val intent = Intent().apply {
+                                setClassName("com.android.settings", "com.android.settings.TetherSettings")
+                            }
+                            ctx.startActivity(intent)
+                        } catch (_: Throwable) {
+                            ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                        }
+                    } else {
+                        onConnectUsb()
+                    }
+                }
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
-                text = "⚡ PŘIPOJIT PŘES USB (127.0.0.1 • 0 LAG)",
-                color = AmberColors.EmeraldNeon,
+                text = if (usbIp != null) {
+                    "🔌 USB KABEL AKTIVNÍ ($usbIp)"
+                } else {
+                    "🔌 USB-C KABEL • ZAPNOUT USB SDÍLENÍ ↗"
+                },
+                color = if (usbIp != null) AmberColors.EmeraldNeon else AmberColors.AmberOrange,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
+                letterSpacing = 0.4.sp
             )
         }
 

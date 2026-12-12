@@ -187,17 +187,17 @@ class BleDiscoveryManager(
 
     fun start() {
         registerBtReceiverIfNeeded()
+        startUdpDiscovery()
+
         val bt = adapter
         if (bt == null || !bt.isEnabled) {
             _isBluetoothReady.value = false
-            return
+        } else {
+            _isBluetoothReady.value = true
+            startGattServer()
+            startAdvertising(bt)
+            startScanning(bt)
         }
-        _isBluetoothReady.value = true
-
-        startGattServer()
-        startAdvertising(bt)
-        startScanning(bt)
-        startUdpDiscovery()
 
         cleanupJob?.cancel()
         cleanupJob = scope.launch(Dispatchers.Default) {
@@ -519,15 +519,32 @@ class BleDiscoveryManager(
                 sock = DatagramSocket().apply { broadcast = true }
                 while (isActive) {
                     val data = ("AMBER|" + buildLocalInfoPayload()).toByteArray(StandardCharsets.UTF_8)
-                    val targets = listOf("192.168.49.255", "255.255.255.255")
-                    for (t in targets) {
+                    val targets = LinkedHashSet<InetAddress>()
+                    try {
+                        val interfaces = NetworkInterface.getNetworkInterfaces()
+                        while (interfaces != null && interfaces.hasMoreElements()) {
+                            val intf = interfaces.nextElement()
+                            if (!intf.isUp || intf.isLoopback) continue
+                            for (ia in intf.interfaceAddresses) {
+                                val addr = ia.address
+                                val bcast = ia.broadcast
+                                if (addr is Inet4Address && !addr.isLoopbackAddress && bcast != null) {
+                                    targets.add(bcast)
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    targets.add(InetAddress.getByName("192.168.49.255"))
+                    targets.add(InetAddress.getByName("255.255.255.255"))
+
+                    for (addr in targets) {
                         try {
-                            val addr = InetAddress.getByName(t)
                             sock.send(DatagramPacket(data, data.size, addr, 48722))
                         } catch (_: Throwable) {
                         }
                     }
-                    delay(1200)
+                    delay(1000)
                 }
             } catch (_: Throwable) {
             } finally {
@@ -594,7 +611,33 @@ class BleDiscoveryManager(
         _peers.value = peersMap.values.sortedByDescending { it.rssi }
     }
 
+    fun isUsbNetworkActive(): Boolean {
+        return getUsbIpv4Address() != null
+    }
+
+    fun getUsbIpv4Address(): String? {
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            for (intf in interfaces) {
+                if (!intf.isUp || intf.isLoopback) continue
+                val n = intf.name.lowercase()
+                if (n.contains("rndis") || n.contains("usb") || n.contains("ncm") || n.contains("eth")) {
+                    val addrs = intf.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            return addr.hostAddress
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return null
+    }
+
     fun getLocalIpv4Address(): String? {
+        getUsbIpv4Address()?.let { return it }
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
             var fallbackIp: String? = null
